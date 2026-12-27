@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Mi Música</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#0f1118;color:#eef}
+#arriba{position:sticky;top:0;background:#0f1118;padding:10px;z-index:2}
+#video{width:100%;height:220px;background:#000}
+#video iframe{width:100%;height:220px;border:0}
+#titulo{margin:8px 0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fila{display:flex;gap:8px}
+button,select,input{background:#232737;color:#eef;border:0;border-radius:10px;padding:11px;font-size:16px}
+.fila button{flex:1}
+button.activo{background:#1db954;color:#041;font-weight:700}
+main{padding:10px}
+form{display:flex;gap:8px;margin:8px 0}
+form input{flex:1;min-width:0}
+.item{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #262a3a}
+.item img{width:88px;height:50px;object-fit:cover;border-radius:6px}
+.item .t{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.item small{display:block;color:#99a}
+.item button{padding:8px 10px}
+#aviso{color:#fc6;font-size:14px;margin:8px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="arriba">
+<div id="video"><div id="player"></div></div>
+<div id="titulo">Sin canción</div>
+<div class="fila">
+<button id="azar">🔀</button><button id="ant">⏮️</button><button id="play">⏯️</button><button id="sig">⏭️</button><button id="rep">🔂</button>
+</div>
+</div>
+<main>
+<div class="fila"><button id="tabBuscar">🔍 Buscar</button><button id="tabFav">❤️ Favoritos</button><button id="tabListas">📃 Listas</button></div>
+<form id="form"><input id="q" type="search" placeholder="Artista o canción"><button>Buscar</button></form>
+<div id="zonaListas" hidden class="fila"><select id="selLista"></select><button id="nueva">➕ Nueva</button><button id="quitar">🗑️</button></div>
+<div id="aviso"></div>
+<div id="lista"></div>
+<p><button id="cambiar">🔑 Poner o cambiar mi clave</button></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const leer=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k));return v===null?d:v}catch(e){return d}};
+const guardar=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+
+let clave=leer('clave',''), favs=leer('favs',[]), listas=leer('listas',{}), cache=leer('cache',{});
+let vista='buscar', resultados=[], cola=[], pos=-1, azar=false, repetir=false, player=null, listo=false, pendiente=null;
+
+function aviso(t){$('aviso').textContent=t}
+function pedirClave(){
+  const k=prompt('Pega tu clave de API de YouTube (queda guardada solo en este teléfono):',clave);
+  if(k!==null){clave=k.trim();guardar('clave',clave);aviso(clave?'Clave guardada ✅':'Falta la clave')}
+}
+const texto=s=>new DOMParser().parseFromString(s,'text/html').documentElement.textContent;
+
+async function buscar(q){
+  const k=q.toLowerCase();
+  if(cache[k]){resultados=cache[k];aviso('');pintar();return}
+  if(!clave){pedirClave();if(!clave)return}
+  aviso('Buscando…');
+  const p=new URLSearchParams({part:'snippet',type:'video',videoCategoryId:'10',videoEmbeddable:'true',maxResults:'25',q,key:clave});
+  try{
+    const r=await fetch('https://www.googleapis.com/youtube/v3/search?'+p);
+    const d=await r.json();
+    if(!r.ok){
+      const m=(d.error&&d.error.message)||'';
+      aviso(/quota/i.test(m)?'Se acabaron las búsquedas de hoy. Usa tus favoritos o listas.':'YouTube rechazó la búsqueda: '+texto(m));
+      return;
+    }
+    resultados=d.items.map(i=>({id:i.id.videoId,t:texto(i.snippet.title),c:texto(i.snippet.channelTitle),img:i.snippet.thumbnails.default.url}));
+    cache[k]=resultados;
+    const ks=Object.keys(cache);if(ks.length>30)delete cache[ks[0]];
+    guardar('cache',cache);
+    aviso(resultados.length?'':'No encontré nada');
+    pintar();
+  }catch(e){aviso('Sin conexión. Revisa tu internet.')}
+}
+
+function actuales(){
+  if(vista==='fav')return favs;
+  if(vista==='listas')return listas[$('selLista').value]||[];
+  return resultados;
+}
+function boton(txt,fn){const b=document.createElement('button');b.textContent=txt;b.onclick=e=>{e.stopPropagation();fn()};return b}
+function pintar(){
+  const caja=$('lista');caja.textContent='';
+  const songs=actuales();
+  songs.forEach((s,i)=>{
+    const d=document.createElement('div');d.className='item';
+    const img=document.createElement('img');img.src=s.img;img.alt='';
+    const t=document.createElement('div');t.className='t';t.textContent=s.t;
+    const c=document.createElement('small');c.textContent=s.c;t.appendChild(c);
+    d.onclick=()=>{cola=songs.slice();tocar(i)};
+    const esFav=favs.some(f=>f.id===s.id);
+    d.append(img,t,boton(esFav?'❤️':'🤍',()=>{
+      favs=esFav?favs.filter(f=>f.id!==s.id):favs.concat(s);
+      guardar('favs',favs);pintar();
+    }));
+    if(vista==='listas')d.append(boton('✖',()=>{
+      listas[$('selLista').value].splice(i,1);guardar('listas',listas);pintar();
+    }));
+    else d.append(boton('➕',()=>agregar(s)));
+    caja.appendChild(d);
+  });
+  if(!songs.length&&vista!=='buscar')caja.textContent='Todavía no hay canciones aquí.';
+}
+function pintarListas(sel){
+  const s=$('selLista');s.textContent='';
+  Object.keys(listas).forEach(n=>s.add(new Option(n,n)));
+  if(sel)s.value=sel;
+}
+function crearLista(){
+  const n=(prompt('Nombre de la lista:')||'').trim();
+  if(!n)return null;
+  if(!Object.hasOwn(listas,n))listas[n]=[];
+  guardar('listas',listas);pintarListas(n);return n;
+}
+function agregar(s){
+  const nombres=Object.keys(listas);
+  let n;
+  if(!nombres.length)n=crearLista();
+  else if(nombres.length===1)n=nombres[0];
+  else{
+    const r=prompt('¿A qué lista?\n'+nombres.map((x,i)=>(i+1)+'. '+x).join('\n'),'1');
+    n=nombres[Number(r)-1];
+  }
+  if(!n)return;
+  if(!listas[n].some(x=>x.id===s.id))listas[n].push(s);
+  guardar('listas',listas);aviso('Agregada a "'+n+'"');
+}
+function cambiar(v){
+  vista=v;
+  $('tabBuscar').classList.toggle('activo',v==='buscar');
+  $('tabFav').classList.toggle('activo',v==='fav');
+  $('tabListas').classList.toggle('activo',v==='listas');
+  $('form').hidden=v!=='buscar';
+  $('zonaListas').hidden=v!=='listas';
+  aviso('');pintar();
+}
+
+function tocar(i){
+  if(!cola[i])return;
+  pos=i;
+  $('titulo').textContent=cola[i].t;
+  if(listo)player.loadVideoById(cola[i].id);else pendiente=cola[i].id;
+}
+function siguiente(){
+  const n=cola.length;if(!n)return;
+  let i=(pos+1)%n;
+  if(azar&&n>1){do{i=Math.floor(Math.random()*n)}while(i===pos)}
+  tocar(i);
+}
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player('player',{
+    width:'100%',height:'220',
+    playerVars:{playsinline:1,rel:0},
+    events:{
+      onReady:()=>{listo=true;if(pendiente)player.loadVideoById(pendiente)},
+      onStateChange:e=>{if(e.data===YT.PlayerState.ENDED){if(repetir){player.seekTo(0);player.playVideo()}else siguiente()}},
+      onError:()=>{aviso('Ese video no se puede reproducir aquí.');if(cola.length>1)setTimeout(siguiente,1500)}
+    }
+  });
+};
+
+$('form').onsubmit=e=>{e.preventDefault();const q=$('q').value.trim();if(q){$('q').blur();buscar(q)}};
+$('play').onclick=()=>{
+  if(!listo)return;
+  if(pos<0){cola=actuales().slice();tocar(0)}
+  else if(player.getPlayerState()===1)player.pauseVideo();
+  else player.playVideo();
+};
+$('sig').onclick=siguiente;
+$('ant').onclick=()=>{if(cola.length)tocar((pos-1+cola.length)%cola.length)};
+$('azar').onclick=()=>{azar=!azar;$('azar').classList.toggle('activo',azar)};
+$('rep').onclick=()=>{repetir=!repetir;$('rep').classList.toggle('activo',repetir)};
+$('tabBuscar').onclick=()=>cambiar('buscar');
+$('tabFav').onclick=()=>cambiar('fav');
+$('tabListas').onclick=()=>cambiar('listas');
+$('selLista').onchange=pintar;
+$('nueva').onclick=()=>{crearLista();pintar()};
+$('quitar').onclick=()=>{
+  const n=$('selLista').value;
+  if(n&&confirm('¿Borrar la lista "'+n+'"?')){delete listas[n];guardar('listas',listas);pintarListas();pintar()}
+};
+$('cambiar').onclick=pedirClave;
+
+pintarListas();cambiar('buscar');
+if(location.protocol!=='https:'&&location.protocol!=='http:')aviso('Sube este archivo a internet para que YouTube reproduzca.');
+const sc=document.createElement('script');sc.src='https://www.youtube.com/iframe_api';document.body.appendChild(sc);
+</script>
+</body>
+</html>
